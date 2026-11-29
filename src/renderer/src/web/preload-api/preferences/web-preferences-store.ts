@@ -14,6 +14,7 @@ import {
   mergeSettings,
   stripRetiredWebChatSettings,
   migrateStoredWebSettings,
+  seedWebProfileCohorts,
   needsChatUiChoiceCarry,
   retainOriginalWebChatSetting,
   runtimeChatPermissionSetting
@@ -50,10 +51,7 @@ export function getStoredSettings(): GlobalSettings {
   const hasStoredSettings = isStoredSettingsObject(rawStoredSettings)
   const stored = readJson<Partial<GlobalSettings>>(SETTINGS_STORAGE_KEY, {})
   const migratedStored = migrateStoredWebSettings(stored)
-  if (hasStoredSettings && typeof migratedStored.experimentalAppRail !== 'boolean') {
-    // Existing browser profiles keep the app rail off unless they explicitly chose it.
-    migratedStored.experimentalAppRail = false
-  }
+  seedWebProfileCohorts(migratedStored, hasStoredSettings)
   delete migratedStored.nativeChatAutoContinueAfterUsageLimit
   if (
     hasStoredSettings &&
@@ -73,6 +71,7 @@ export function getStoredSettings(): GlobalSettings {
       stored.pluginAppThemeLight !== migratedStored.pluginAppThemeLight ||
       stored.pluginAppThemeDark !== migratedStored.pluginAppThemeDark ||
       stored.experimentalAppRail !== migratedStored.experimentalAppRail ||
+      stored.nativeChatComposerDetails !== migratedStored.nativeChatComposerDetails ||
       needsChatUiChoiceCarry(stored) ||
       stored.uiLanguagePortugueseMigrationApplied !== true)
   ) {

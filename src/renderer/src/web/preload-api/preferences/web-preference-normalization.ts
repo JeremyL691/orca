@@ -51,6 +51,16 @@ export function migrateStoredWebSettings(
   }
 }
 
+/** Unless they chose, existing browser profiles keep the app rail off and the composer's details row on; new ones start with the row off. */
+export function seedWebProfileCohorts(settings: Partial<GlobalSettings>, existing: boolean): void {
+  if (existing && typeof settings.experimentalAppRail !== 'boolean') {
+    settings.experimentalAppRail = false
+  }
+  if (typeof settings.nativeChatComposerDetails !== 'boolean') {
+    settings.nativeChatComposerDetails = existing
+  }
+}
+
 /** Retired host intent must not become a new browser-owned legacy choice. */
 export function stripRetiredWebChatSettings(
   settings: Partial<GlobalSettings>
