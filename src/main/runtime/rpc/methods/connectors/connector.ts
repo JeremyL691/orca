@@ -25,6 +25,8 @@ import { CONNECTOR_LEAVE_THREAD_METHOD } from '../connector-leave-thread'
 import { splitSlackHtmlReply } from '../../../../../shared/connectors/slack-html-reply'
 import type { ConnectorCloudFeature } from '../../../../../shared/connector-cloud-features'
 import { botOfSession } from '../../../../bots/bot-session-tabs'
+import { requireStructuredHost } from '../../../../bots/bot-chat-session'
+import { readRunningTurnOpener } from '../../../../native-chat/agent-session-journal/journal-running-turn-opener'
 
 export function requireSeam(
   runtime: Pick<OrcaRuntimeService, 'getExternalConversationSeam'>
@@ -135,8 +137,8 @@ export const CONNECTOR_METHODS = [
       }
       const seam = runtime.getExternalConversationSeam()
       const target = seam?.replyTarget(chatPaneKey(sessionId)) ?? null
-      const delivered = seam?.deliveredTurn(sessionId) ?? false
-      const placed = await wakeReplyPlace(bot.id, target, delivered, () =>
+      const opener = target ? await runningTurnOpener(runtime, sessionId).catch(() => null) : null
+      const placed = await wakeReplyPlace(bot.id, target, opener, () =>
         readBotTurnOrigin(runtime, runtime.getOrchestrationDb(), sessionId).catch(() => null)
       )
       return placed ?? { place: null }
@@ -146,3 +148,12 @@ export const CONNECTOR_METHODS = [
   CONNECTOR_REACT_METHOD,
   CONNECTOR_LEAVE_THREAD_METHOD
 ]
+
+/** The message the chat's running turn's own row names, read from its journal. */
+async function runningTurnOpener(runtime: OrcaRuntimeService, sessionId: string) {
+  const host = await requireStructuredHost(runtime)
+  return readRunningTurnOpener(
+    host.publishedWork(sessionId)?.activeTurn,
+    await host.journalReads(sessionId)
+  )
+}
