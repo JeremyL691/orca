@@ -7,28 +7,28 @@ import type { ReplyTarget } from '../external-conversations/external-conversatio
 import type { BotWakingPlace } from './bot-request-asker'
 import { slackPlaceOf } from '../../shared/connectors/slack-mirror-state'
 
-/** The thread or DM, when the running turn's own opener is its conversation's delivery and its
- *  origin record names that same Slack channel; null for anything else. */
+/** The thread or DM, when a message of its conversation opened or joined the running turn, as that
+ *  turn's own record names it, and its origin record names that same Slack channel; null otherwise. */
 export async function wakeReplyPlace(
   botId: string,
   target: ReplyTarget | null,
-  // The message the running turn's own row names (readRunningTurnOpener): null for one the agent
-  // started on its own or that has none, which no newer message in the chat may stand in for.
-  opener: AgentJournalRenderItem | null,
+  // The messages the running turn's own record says it answered: its opener and each send steered
+  // into it. None for no running turn; a turn the agent began on its own names no message, and no
+  // newer message in the chat may stand in for one. Read only once the target could have a place.
+  readAnswered: () => Promise<readonly AgentJournalRenderItem[]>,
   readOrigin: () => Promise<BotWakingPlace | null>
 ): Promise<{ place: string } | null> {
   if (
     !target ||
     target.bot?.kind !== 'bot' ||
     target.bot.botId !== botId ||
-    target.key.source !== 'slack' ||
-    !openedByConversation(opener, target)
+    target.key.source !== 'slack'
   ) {
     return null
   }
   // A channel thread, a DM, or a thread inside a DM; a bare channel is none of them.
   const slack = slackPlaceOf(target.key.externalId)
-  if (!slack) {
+  if (!slack || !(await readAnswered()).some((item) => fromConversation(item, target))) {
     return null
   }
   const origin = await readOrigin()
@@ -37,16 +37,13 @@ export async function wakeReplyPlace(
     : null
 }
 
-/** The opener is a connector message stamped with this conversation's delivery (or a continuation
- *  claiming its requests); a message typed in Orca carries neither. */
-function openedByConversation(opener: AgentJournalRenderItem | null, target: ReplyTarget): boolean {
-  const body = opener?.body.kind === 'message' ? opener.body : null
-  if (!body || body.origin !== 'connector') {
-    return false
-  }
+/** A message stamped with this conversation's delivery, or a continuation claiming its requests; a
+ *  message typed in Orca carries neither. */
+function fromConversation(item: AgentJournalRenderItem, target: ReplyTarget): boolean {
+  const body = item.body.kind === 'message' ? item.body : null
   return [
-    ...(body.connectorDelivery ? [body.connectorDelivery] : []),
-    ...(body.connectorClaim?.origin ?? [])
+    ...(body?.connectorDelivery ? [body.connectorDelivery] : []),
+    ...(body?.connectorClaim?.origin ?? [])
   ].some(
     (stamp) =>
       stamp.conversation.source === target.key.source &&

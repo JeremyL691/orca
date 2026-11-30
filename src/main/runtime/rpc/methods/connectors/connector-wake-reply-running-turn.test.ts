@@ -309,3 +309,26 @@ describe('a turn no Slack request opened', () => {
     expect(await chat.placeAsked()).toEqual({ place: null })
   })
 })
+
+describe('a Slack request steered into a turn the agent began on its own', () => {
+  it('names its place to a worker that turn starts', async () => {
+    const chat = await linkedBotChat('T1:D0X:D0X:UBOT', 'D0X')
+    const ask = await idOf(await chat.deliver('ask'))
+    // A background wake starts the turn; the agent takes the request into it.
+    await chat.startTurn('wake-turn', null)
+    const turn = {
+      provider: 'codex' as const,
+      threadId: HOST_TEST_THREAD,
+      turnId: 'wake-turn',
+      ordinal: 0
+    }
+    await chat.rig.host.settleLateDispatch({
+      sessionId: CHAT,
+      clientMessageId: ask,
+      providerIdentity: { ...turn, ordinal: 1 },
+      answeredInTurn: { turn, via: 'steer' }
+    })
+    await chat.rig.host.flushStreamedEvents(CHAT)
+    expect(await chat.placeAsked()).toEqual({ place: chat.place() })
+  })
+})

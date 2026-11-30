@@ -26,7 +26,6 @@ import { splitSlackHtmlReply } from '../../../../../shared/connectors/slack-html
 import type { ConnectorCloudFeature } from '../../../../../shared/connector-cloud-features'
 import { botOfSession } from '../../../../bots/bot-session-tabs'
 import { requireStructuredHost } from '../../../../bots/bot-chat-session'
-import { readRunningTurnOpener } from '../../../../native-chat/agent-session-journal/journal-running-turn-opener'
 
 export function requireSeam(
   runtime: Pick<OrcaRuntimeService, 'getExternalConversationSeam'>
@@ -137,8 +136,8 @@ export const CONNECTOR_METHODS = [
       }
       const seam = runtime.getExternalConversationSeam()
       const target = seam?.replyTarget(chatPaneKey(sessionId)) ?? null
-      const opener = target ? await runningTurnOpener(runtime, sessionId).catch(() => null) : null
-      const placed = await wakeReplyPlace(bot.id, target, opener, () =>
+      const answered = () => runningTurnAnswered(runtime, sessionId).catch(() => [])
+      const placed = await wakeReplyPlace(bot.id, target, answered, () =>
         readBotTurnOrigin(runtime, runtime.getOrchestrationDb(), sessionId).catch(() => null)
       )
       return placed ?? { place: null }
@@ -149,11 +148,14 @@ export const CONNECTOR_METHODS = [
   CONNECTOR_LEAVE_THREAD_METHOD
 ]
 
-/** The message the chat's running turn's own row names, read from its journal. */
-async function runningTurnOpener(runtime: OrcaRuntimeService, sessionId: string) {
+/** The messages the chat's running turn answered, by its own record (journalTurnAnsweredMessages):
+ *  its opener and the sends steered into it, read by index; none when no turn runs. */
+async function runningTurnAnswered(runtime: OrcaRuntimeService, sessionId: string) {
   const host = await requireStructuredHost(runtime)
-  return readRunningTurnOpener(
-    host.publishedWork(sessionId)?.activeTurn,
-    await host.journalReads(sessionId)
-  )
+  const turn = host.publishedWork(sessionId)?.activeTurn
+  if (!turn) {
+    return []
+  }
+  const reads = await host.journalReads(sessionId)
+  return (await reads.turnAttribution(turn.turnId, Number.MAX_SAFE_INTEGER)).messages ?? []
 }
