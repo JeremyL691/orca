@@ -23,7 +23,7 @@ import {
   revalidateAntigravitySourceStamp
 } from './antigravity-transcript-source-discovery'
 import { planNormalizedAntigravityUserSteps } from './antigravity-transcript-prompt-digests'
-import { withoutUnrecordedAntigravityTurns } from './antigravity-transcript-failure-alignment'
+import { alignUnrecordedAntigravityTurns } from './antigravity-transcript-failure-alignment'
 import { findAntigravityReconcileMatchedPrefix } from './antigravity-transcript-turn-matching'
 import { readAntigravityTranscriptTurns } from './antigravity-transcript-turns'
 
@@ -197,16 +197,19 @@ async function runReconcile(
         if (baseline.hasActiveWork) {
           return null
         }
-        if (baseline.tooLarge) {
+        const cooldown = (reason: string) => {
           cacheOutcome = 'cooldown'
-          warn('journal-too-large')
+          warn(reason)
           return null
+        }
+        if (baseline.tooLarge) {
+          return cooldown('journal-too-large')
         }
         const read = await readAntigravityTranscriptTurns({ source, signal, check, yieldTurn })
         check()
         if (!read.ok) {
           if (read.reason !== 'file-changed') {
-            cacheOutcome = 'cooldown'
+            return cooldown(read.reason)
           }
           warn(read.reason)
           return null
@@ -214,7 +217,11 @@ async function runReconcile(
         if (read.turns.length === 0) {
           return null
         }
-        const journalTurns = withoutUnrecordedAntigravityTurns(baseline.journalTurns, read.turns)
+        const aligned = alignUnrecordedAntigravityTurns(baseline.journalTurns, read.turns)
+        if (aligned.kind === 'cooldown') {
+          return cooldown(aligned.reason)
+        }
+        const { journalTurns } = aligned
         const matchedPrefix = findAntigravityReconcileMatchedPrefix(journalTurns, read.turns)
         let normalizePlans: Awaited<ReturnType<typeof planNormalizedAntigravityUserSteps>>
         try {
@@ -230,9 +237,7 @@ async function runReconcile(
           })
         } catch (error) {
           if (error instanceof Error && error.message === 'too-large') {
-            cacheOutcome = 'cooldown'
-            warn('plan-too-large')
-            return null
+            return cooldown('plan-too-large')
           }
           throw error
         }
@@ -256,9 +261,7 @@ async function runReconcile(
           check
         })
         if (planned.kind === 'cooldown') {
-          cacheOutcome = 'cooldown'
-          warn(planned.reason)
-          return null
+          return cooldown(planned.reason)
         }
         const allPlans = [...normalizePlans, ...planned.plans]
         if (allPlans.length === 0) {

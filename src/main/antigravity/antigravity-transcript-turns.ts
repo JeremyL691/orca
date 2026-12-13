@@ -263,6 +263,9 @@ function applyTranscriptLine(
   }
   const decoded = antigravityDecoder.decodeAntigravityTranscriptRecord(parsedRecord)
   if (!decoded || (decoded.message.role !== 'user' && decoded.message.role !== 'assistant')) {
+    if (turnOverlay.isTranscriptToolActivity(parsedRecord)) {
+      turnOverlay.recordTranscriptActivity(overlay)
+    }
     return null
   }
   const rawText = antigravityDecoder.rawAntigravityTranscriptText(parsedRecord, decoded.message)

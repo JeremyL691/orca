@@ -1,5 +1,6 @@
 // Non-mutating turn overlay and finalization for incremental Antigravity transcript reads.
 
+import { extractString } from '../../shared/text/trimmed-string'
 import {
   digestAntigravityText,
   normalizeAntigravityText
@@ -12,6 +13,7 @@ import type {
 type RawTurn = {
   user: DecodedAntigravityStep | null
   assistants: DecodedAntigravityStep[]
+  hasToolActivity?: boolean
   finalized?: AntigravityTranscriptTurn
 }
 type SeenLoc = { turnIndex: number; assistantIndex?: number }
@@ -71,7 +73,11 @@ export function recordTranscriptStep(
     let patched = patchedTurns.get(index)
     if (!patched && base.rawTurns[index]) {
       const orig = base.rawTurns[index]!
-      patched = { user: orig.user, assistants: [...orig.assistants] }
+      patched = {
+        user: orig.user,
+        assistants: [...orig.assistants],
+        ...(orig.hasToolActivity ? { hasToolActivity: true } : {})
+      }
       patchedTurns.set(index, patched)
     }
     return patched
@@ -104,6 +110,49 @@ export function recordTranscriptStep(
   addedRecordIds.set(step.recordId, { turnIndex, assistantIndex: current.assistants.length })
   current.assistants.push(step)
   current.finalized = undefined
+}
+
+/** True when a non-chat agy transcript record evidences model/tool execution (not system/error notices). */
+export function isTranscriptToolActivity(record: Record<string, unknown>): boolean {
+  const source = extractString(record.source)
+  const type = extractString(record.type)
+  if (type === 'GENERIC') {
+    return true
+  }
+  if (source === 'MODEL' && type !== 'ERROR_MESSAGE') {
+    return true
+  }
+  return Array.isArray(record.tool_calls) && record.tool_calls.length > 0
+}
+
+/** Marks the active transcript turn as having model/tool execution without storing step payloads. */
+export function recordTranscriptActivity(overlay: TranscriptReadOverlay): void {
+  const { base, patchedTurns, appendedTurns } = overlay
+  const baseCount = base.rawTurns.length
+  const total = baseCount + appendedTurns.length
+  if (total === 0) {
+    return
+  }
+  const index = total - 1
+  let turn: RawTurn | undefined
+  if (index >= baseCount) {
+    turn = appendedTurns[index - baseCount]
+  } else {
+    turn = patchedTurns.get(index)
+    if (!turn && base.rawTurns[index]) {
+      const orig = base.rawTurns[index]!
+      turn = {
+        user: orig.user,
+        assistants: [...orig.assistants],
+        ...(orig.hasToolActivity ? { hasToolActivity: true } : {})
+      }
+      patchedTurns.set(index, turn)
+    }
+  }
+  if (turn && !turn.hasToolActivity) {
+    turn.hasToolActivity = true
+    turn.finalized = undefined
+  }
 }
 
 export function commitTranscriptOverlay(overlay: TranscriptReadOverlay): TranscriptReadState {
@@ -151,6 +200,7 @@ export function materializeTranscriptTurns(
         user: turn.user,
         assistants: [...turn.assistants],
         hasAssistText: fullAssist.length > 0 || boundedAssist.length > 0,
+        ...(turn.hasToolActivity ? { hasToolActivity: true } : {}),
         fullAssistDigest: fullAssist.length > 0 ? digestAntigravityText(fullAssist) : null,
         boundedAssistDigest: boundedAssist.length > 0 ? digestAntigravityText(boundedAssist) : null
       }

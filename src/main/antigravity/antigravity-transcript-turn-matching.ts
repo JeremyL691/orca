@@ -34,6 +34,8 @@ export type AntigravityTranscriptTurn = {
   user: DecodedAntigravityStep | null
   assistants: DecodedAntigravityStep[]
   hasAssistText: boolean
+  /** True when agy logged non-text model/tool execution (e.g. GENERIC or tool-only PLANNER_RESPONSE). */
+  hasToolActivity?: boolean
   fullAssistDigest: string | null
   boundedAssistDigest: string | null
 }
@@ -76,6 +78,8 @@ export type AntigravityJournalTurn = {
   unansweredSteer: boolean
   /** Failed/interrupted native turn with no provider reply or tool work: agy may never have recorded it. */
   unrecordedFailure?: boolean
+  /** True when the turn recorded tool-call, diff, approval, or question items in Orca's journal. */
+  hasProviderWork?: boolean
 }
 
 export function antigravityUserPromptsMatch(
@@ -201,30 +205,6 @@ export function antigravityRewindIsConfirmed(
     }
   }
   return true
-}
-
-/** Leaves out steers agy has not recorded, since their absence from the transcript is not a rewind. */
-export function withoutUnrecordedAntigravitySteers(
-  journalTurns: readonly AntigravityJournalTurn[],
-  transcriptTurns: readonly AntigravityTranscriptTurn[]
-): readonly AntigravityJournalTurn[] {
-  const rewound = (turns: readonly AntigravityJournalTurn[]): number =>
-    turns.length - findAntigravityReconcileMatchedPrefix(turns, transcriptTurns)
-  const steers = journalTurns.filter((turn) => turn.unansweredSteer)
-  let kept = journalTurns
-  let keptRewound = steers.length > 0 ? rewound(kept) : 0
-  for (const steer of steers) {
-    if (keptRewound === 0) {
-      return kept
-    }
-    const without = kept.filter((turn) => turn !== steer)
-    const withoutRewound = rewound(without)
-    if (withoutRewound < keptRewound) {
-      kept = without
-      keptRewound = withoutRewound
-    }
-  }
-  return kept
 }
 
 export function isContinuedOutsideDivider(body: AgentJournalItemBody): boolean {
