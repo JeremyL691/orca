@@ -8,7 +8,10 @@ import type {
 import type { AutomationOwnerRef } from '../../../../../shared/automations/ownership/automation-owner-ref'
 import { EXTERNAL_AUTOMATION_PROVIDERS } from '../../../../../shared/automations/external/external-automation-scope'
 import type { AutomationHostCatalogEntry } from '../hosts/automation-host-catalog-types'
-import { resolveExternalAutomationScopeGate } from './external-automation-scope-gating'
+import {
+  externalAutomationScopeGateFromError,
+  resolveExternalAutomationScopeGate
+} from './external-automation-scope-gating'
 import { externalAutomationScopeKey } from './external-automation-scope-keys'
 
 export type ExternalAutomationScope = {
@@ -78,6 +81,17 @@ export async function listScopedExternalAutomationManagers(
           )
         }
       } catch (error) {
+        // Scope denials (e.g. a managed or provisioning SSH target hidden on main) are excluded, not unchecked failures.
+        if (externalAutomationScopeGateFromError(error)?.status === 'not-listed') {
+          return {
+            scope,
+            result: {
+              manager: null,
+              error: null,
+              updatedAt: 0
+            }
+          }
+        }
         // One provider's failure is a fact about that provider, never about the host.
         return {
           scope,

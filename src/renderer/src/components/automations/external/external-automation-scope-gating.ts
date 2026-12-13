@@ -38,6 +38,10 @@ export function resolveExternalAutomationScopeGate(
   if (entry.stableRef.authority.kind !== 'desktop') {
     return notListed(EXTERNAL_AUTOMATION_SCOPE_CODES.authorityNotSupported)
   }
+  // Managed Orca servers own these schedules; main rejects external probes on their SSH target.
+  if (entry.servedBy !== undefined) {
+    return notListed(EXTERNAL_AUTOMATION_SCOPE_CODES.targetHidden)
+  }
   if (entry.kind === 'orphan') {
     return notListed(null)
   }
