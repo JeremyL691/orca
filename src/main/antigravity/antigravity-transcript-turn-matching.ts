@@ -74,9 +74,11 @@ export type AntigravityJournalTurn = {
   turnItemIds: Set<string>
   /** Sent during another message's turn and never replied to: agy may not have recorded it yet. */
   unansweredSteer: boolean
+  /** Failed/interrupted native turn with no provider reply or tool work: agy may never have recorded it. */
+  unrecordedFailure?: boolean
 }
 
-function antigravityUserPromptsMatch(
+export function antigravityUserPromptsMatch(
   journalTurn: AntigravityJournalTurn,
   transcriptTurn: AntigravityTranscriptTurn
 ): boolean {
@@ -115,7 +117,7 @@ function antigravityUserPromptsMatch(
   )
 }
 
-function antigravityAssistantsMatch(
+export function antigravityAssistantsMatch(
   journalTurn: AntigravityJournalTurn,
   transcriptTurn: AntigravityTranscriptTurn
 ): boolean {
