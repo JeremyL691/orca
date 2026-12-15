@@ -30,7 +30,7 @@ import {
   type CachedAiVaultSessionTitle
 } from '../session-titles/session-title-file-reader'
 import { resolveHostReadableAiVaultTitleRequests } from '../session-titles/session-title-request-paths'
-import { mergeOpenCodeWslReaders } from '../scanners/opencode/reader-transport/session-scanner-opencode-wsl-client'
+import * as openCodeWsl from '../scanners/opencode/reader-transport/session-scanner-opencode-wsl-client'
 import { listLocalAiVaultSubagentSessions } from './session-subagent-reader'
 import {
   noteWslDistroMayHaveStopped,
@@ -145,7 +145,7 @@ async function computeRequest(
   }
   if (request.operation === 'titles') {
     if (request.wslOpenCodeReaders) {
-      mergeOpenCodeWslReaders(request.wslOpenCodeReaders)
+      openCodeWsl.mergeOpenCodeWslReaders(request.wslOpenCodeReaders)
     }
     const requests = await resolveHostReadableAiVaultTitleRequests(request.requests, signal)
     return {
@@ -234,7 +234,7 @@ async function shutdown(): Promise<void> {
   }
   await sessionSearch.close()
   await Promise.allSettled([cacheLane, interactiveLane])
-  await flushSessionParseCachePersist()
+  await Promise.all([flushSessionParseCachePersist(), openCodeWsl.disposeOpenCodeWslReaders()])
   if (process.connected) {
     process.disconnect?.()
   }

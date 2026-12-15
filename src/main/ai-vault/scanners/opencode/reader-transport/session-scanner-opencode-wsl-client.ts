@@ -9,7 +9,10 @@ import { resolveWslExecutablePathAsync } from '../../../../wsl/execution/wsl-exe
 import { resolveWslInteropSpawnCwdAsync } from '../../../../wsl/execution/wsl-interop-spawn-directory'
 import { admitWslTranscriptPath } from '../../../../native-chat/transcript-filesystem/wsl-transcript-running-admission'
 import { noteWslDistroMayHaveStopped } from '../../../../wsl/discovery/wsl-background-distro-gate'
-import { createOpenCodeSqliteProcessClient } from './session-scanner-opencode-sqlite-process-client'
+import {
+  createOpenCodeSqliteProcessClient,
+  waitForOpenCodeSqliteProcessTerminations
+} from './session-scanner-opencode-sqlite-process-client'
 import type { OpenCodeSqliteWorkerClient } from './session-scanner-opencode-sqlite-worker-client'
 import type { OpenCodeWslRuntime } from './session-scanner-opencode-wsl-runtime'
 import { buildRelayAiVaultServiceEnv } from '../../../scan-service/session-scanner-service-env'
@@ -64,6 +67,16 @@ export function mergeOpenCodeWslReaders(entries: readonly OpenCodeWslRuntime[]):
       runtimes.set(key, entry)
     }
   }
+}
+
+/** Close WSL SQLite readers on stdin EOF and wait for them to exit before service shutdown. */
+export async function disposeOpenCodeWslReaders(): Promise<void> {
+  for (const client of clients.values()) {
+    client.dispose()
+  }
+  clients.clear()
+  runtimes.clear()
+  await waitForOpenCodeSqliteProcessTerminations()
 }
 
 export function openCodeWslPath(path: string): ReturnType<typeof parseWslUncPath> {

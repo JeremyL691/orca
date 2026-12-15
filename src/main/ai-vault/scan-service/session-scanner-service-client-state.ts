@@ -2,6 +2,7 @@ import { recordRelayedSpan } from '../../observability/tracer'
 import type { SessionSearchScanRoots } from '../../ai-vault-search/discovery/session-search-scan-roots'
 import type { ChildProcess } from 'node:child_process'
 import { createAiVaultScanCancelledError } from '../scan-lifecycle/ai-vault-scan-cancellation'
+import { OPENCODE_SQLITE_PROCESS_TERMINATE_GRACE_MS } from '../scanners/opencode/reader-transport/session-scanner-opencode-sqlite-process-client'
 import type { AiVaultServiceScanListener } from './session-scanner-service-request-deadline'
 import { trackAiVaultServiceStderr } from './session-scanner-service-exit'
 import {
@@ -19,6 +20,9 @@ export const AI_VAULT_SERVICE_IDLE_TIMEOUT_MS = 5 * 60_000
 export const AI_VAULT_SERVICE_BACKGROUND_RECONCILE_IDLE_TIMEOUT_MS = 15_000
 export const AI_VAULT_SERVICE_BACKGROUND_RECONCILE_MS = 10 * 60_000
 export const AI_VAULT_SERVICE_SHUTDOWN_TIMEOUT_MS = 2_000
+// Cover SQLite reader EOF grace plus cache flush headroom before killing a retiring scanner child.
+export const AI_VAULT_SERVICE_RETIREMENT_TIMEOUT_MS =
+  OPENCODE_SQLITE_PROCESS_TERMINATE_GRACE_MS + 3_000
 
 /** `afterOutOfMemory`: an earlier child exhausted its heap, so this one needs more room. */
 export type AiVaultServiceProcessFactory = (options: { afterOutOfMemory: boolean }) => ChildProcess
@@ -112,11 +116,10 @@ export function createAiVaultServiceReadyWaiter(
 }
 
 export function retireAiVaultServiceChild(child: ChildProcess): void {
-  child.removeAllListeners('message')
-  child.removeAllListeners('disconnect')
-  child.removeAllListeners('error')
-  child.removeAllListeners('exit')
-  const killTimer = setTimeout(() => child.kill(), AI_VAULT_SERVICE_SHUTDOWN_TIMEOUT_MS)
+  for (const event of ['message', 'disconnect', 'error', 'exit']) {
+    child.removeAllListeners(event)
+  }
+  const killTimer = setTimeout(() => child.kill(), AI_VAULT_SERVICE_RETIREMENT_TIMEOUT_MS)
   killTimer.unref?.()
   child.once('exit', () => clearTimeout(killTimer))
   child.send({ type: 'shutdown' }, () => undefined)
@@ -165,9 +168,7 @@ export function armAiVaultServiceCancellationTimeout(
   call: AiVaultServicePendingCall,
   onExpired: () => void
 ): void {
-  if (call.timer) {
-    clearTimeout(call.timer)
-  }
+  clearTimeout(call.timer ?? undefined)
   call.timer = setTimeout(onExpired, AI_VAULT_SERVICE_SHUTDOWN_TIMEOUT_MS)
   call.timer.unref?.()
 }
@@ -262,10 +263,8 @@ export function aiVaultServiceErrorText(error: unknown): string {
 }
 
 export function clearAiVaultServiceCall(call: AiVaultServicePendingCall): void {
-  if (call.timer) {
-    clearTimeout(call.timer)
-    call.timer = null
-  }
+  clearTimeout(call.timer ?? undefined)
+  call.timer = null
   if (call.signal && call.onAbort) {
     call.signal.removeEventListener('abort', call.onAbort)
     call.onAbort = null
