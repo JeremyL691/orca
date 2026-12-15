@@ -3,7 +3,8 @@
 import {
   isPosixStartupShell,
   tokenizeStartupCommand,
-  type AgentStartupShell
+  type AgentStartupShell,
+  type StartupCommandTokens
 } from './tui-agent-startup-shell'
 import { unwrapAgentCommandSlice } from './agent-command-setup-prefix'
 export {
@@ -96,31 +97,35 @@ export function findAgentExecutableIndex(
   return -1
 }
 
-/**
- * `command` with `quotedArgs` (already quoted for `shell`, led by a space) right after the agent's
- * executable, or after the `subcommand` that must follow it (`orca claude-teams`); null when that
- * can't be done safely: a wrapper or prefix the args might not reach, or a span whose shell parse
- * differs from Orca's.
- */
-export function withArgsAfterAgentExecutable(
+type StartupCommandSpan = Extract<StartupCommandTokens, { ok: true }>['spans'][number]
+
+export type PlainAgentCommand = {
+  start: number
+  inner: string
+  tokens: readonly string[]
+  spans: readonly StartupCommandSpan[]
+  executableIndex: number
+}
+
+/** Unwraps known setup prefixes/cleanup suffixes and verifies the inner command is shell-safe. */
+export function parsePlainAgentCommand(
   command: string,
   shell: AgentStartupShell,
   findIndex: (tokens: readonly string[], shell: AgentStartupShell) => number,
-  quotedArgs: string,
   subcommand?: string
-): string | null {
-  const { start, end: sliceEnd } = unwrapAgentCommandSlice(command, shell)
-  const inner = command.slice(start, sliceEnd)
+): PlainAgentCommand | null {
+  const { start, end } = unwrapAgentCommandSlice(command, shell)
+  const inner = command.slice(start, end)
   const parsed = tokenizeStartupCommand(inner, shell)
   if (!parsed.ok) {
     return null
   }
-  const index = findIndex(parsed.tokens, shell)
+  const executableIndex = findIndex(parsed.tokens, shell)
   if (
-    index < 0 ||
-    (subcommand !== undefined && parsed.tokens[index + 1] !== subcommand) ||
+    executableIndex < 0 ||
+    (subcommand !== undefined && parsed.tokens[executableIndex + 1] !== subcommand) ||
     parsed.tokens
-      .slice(0, index)
+      .slice(0, executableIndex)
       .some(
         (token, at) =>
           !(
@@ -145,6 +150,27 @@ export function withArgsAfterAgentExecutable(
       return null
     }
   }
-  const spliceAt = start + parsed.spans[subcommand === undefined ? index : index + 1].end
+  return { start, inner, tokens: parsed.tokens, spans: parsed.spans, executableIndex }
+}
+
+/**
+ * `command` with `quotedArgs` (already quoted for `shell`, led by a space) right after the agent's
+ * executable, or after the `subcommand` that must follow it (`orca claude-teams`); null when that
+ * can't be done safely: a wrapper or prefix the args might not reach, or a span whose shell parse
+ * differs from Orca's.
+ */
+export function withArgsAfterAgentExecutable(
+  command: string,
+  shell: AgentStartupShell,
+  findIndex: (tokens: readonly string[], shell: AgentStartupShell) => number,
+  quotedArgs: string,
+  subcommand?: string
+): string | null {
+  const plain = parsePlainAgentCommand(command, shell, findIndex, subcommand)
+  if (!plain) {
+    return null
+  }
+  const targetIndex = subcommand === undefined ? plain.executableIndex : plain.executableIndex + 1
+  const spliceAt = plain.start + plain.spans[targetIndex].end
   return `${command.slice(0, spliceAt)}${quotedArgs}${command.slice(spliceAt)}`
 }

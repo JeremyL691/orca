@@ -59,6 +59,32 @@ describe.skipIf(process.platform === 'win32')('root-host Claude spawn', () => {
     expect(user.spawnOptions.command).toBe('claude --dangerously-skip-permissions')
     expect(user.spawnOptions.startupNotice).toBeUndefined()
   })
+
+  it('places the agent-view --plugin-dir after all Claude CLI flags and stays compatible with root bypass removal', async () => {
+    const pluginDir =
+      '/Users/dev/Library/Application Support/orca/claude-agent-view/843c8369f39e6a9d4c63/orca-agent-view'
+    const launchCommand =
+      "claude '--dangerously-skip-permissions' '--resume' 'sess-1' '--fork-session'"
+
+    vi.spyOn(process, 'getuid').mockReturnValue(1000)
+    const user = await assemble({
+      launchCommand,
+      env: { ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR: pluginDir }
+    })
+    expect(user.spawnOptions.command).toBe(
+      `claude '--dangerously-skip-permissions' '--resume' 'sess-1' '--fork-session' --plugin-dir '${pluginDir}'`
+    )
+
+    vi.spyOn(process, 'getuid').mockReturnValue(0)
+    const root = await assemble({
+      launchCommand,
+      env: { ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR: pluginDir }
+    })
+    expect(root.spawnOptions.command).toBe(
+      `claude '--resume' 'sess-1' '--fork-session' --plugin-dir '${pluginDir}'`
+    )
+    expect(root.spawnOptions.startupNotice).toContain('[orca]')
+  })
 })
 
 describe('Windows missing Git Bash fallback during spawn preparation', () => {
