@@ -15,6 +15,7 @@ import type { BotCardSay } from '../native-chat/bot-cards/bot-card-copy'
 import { folderWorkspaceKey, workspaceKeyOfRow } from '../workspace/identity/workspace-scope'
 import type { WorkspaceKey } from '../workspace/identity/workspace-scope'
 import { botTemplate } from './bot-templates'
+import type { BotAgentSetup } from './bot-agent-setup'
 import type { BotCreateOffer, BotProposal, botCreateOfferState } from './bot-proposal'
 
 type BotCreateOfferState = ReturnType<typeof botCreateOfferState>
@@ -248,6 +249,19 @@ function offerLaunchLabels(
   return { model, effort, summary: [model, effort].filter(Boolean).join(' ') }
 }
 
+/** Initial agent and launch for a bot create offer: its asked-for `--agent`, else its proposer's,
+ *  or undefined when neither is a bot agent this build knows. */
+export function botCreateOfferInitialSetup(
+  proposal: { agent?: string; launch?: BotProposal['launch'] },
+  proposer: { agent: string } | null | undefined
+): BotAgentSetup | undefined {
+  const agent = proposal.agent ?? proposer?.agent
+  if (!agent || !isBotAgent(agent)) {
+    return undefined
+  }
+  return proposal.launch ? { agent, launch: proposal.launch } : { agent }
+}
+
 /** The agent an open card makes its bot on: the one it asks for, which is never swapped for another,
  *  else its proposer's. Null when the proposer's is one this build doesn't know. Only a requested
  *  agent is checked, so an older card creates exactly as it always has. */
@@ -287,16 +301,19 @@ export function botCreateOfferAgent(
           : null
     }
   }
-  if (!proposer || !isBotAgent(proposer.agent)) {
+  const setup = botCreateOfferInitialSetup(proposal, proposer)
+  if (!proposer || !setup) {
     return null
   }
-  const name = agentName(proposer.agent)
+  const name = agentName(setup.agent)
+  const { model, effort, summary } = offerLaunchLabels(setup.agent, setup.launch, optionSay)
+  const label = say('runsOnLike', { agent: name, bot: proposer.name })
   return {
-    agent: proposer.agent,
+    agent: setup.agent,
     requested: false,
     create: 'ready',
-    label: say('runsOnLike', { agent: name, bot: proposer.name }),
-    text: name,
+    label: summary ? `${label} · ${summary}` : label,
+    text: model ? summary : effort ? `${name} · ${effort}` : name,
     warning: null
   }
 }

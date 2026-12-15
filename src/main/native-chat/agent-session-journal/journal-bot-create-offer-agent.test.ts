@@ -8,7 +8,8 @@ import {
 } from '../../../shared/bots/bot-proposal'
 import {
   BOT_CREATE_OFFER_COPY,
-  botCreateOfferAgent
+  botCreateOfferAgent,
+  botCreateOfferInitialSetup
 } from '../../../shared/bots/bot-create-offer-view'
 import { storedItemBody } from './durable-rows/journal-storage-schema'
 
@@ -130,5 +131,27 @@ describe('a card that names no agent', () => {
         warning: null
       }
     )
+  })
+
+  it('resolves the same initial setup for Edit with proposer fallback, launch preservation, and safe unknown handling', () => {
+    const launch = { model: 'gpt-5.6-sol', options: { effort: 'high' } }
+    expect(botCreateOfferInitialSetup({}, proposer)).toEqual({ agent: 'codex' })
+    expect(botCreateOfferInitialSetup({ launch }, proposer)).toEqual({ agent: 'codex', launch })
+    expect(botCreateOfferAgent({ launch }, proposer, { kind: 'ready' }, label, say)).toMatchObject({
+      agent: 'codex',
+      requested: false,
+      text: 'GPT-5.6 Sol High',
+      label: 'Runs on CODEX, like Builder · GPT-5.6 Sol High'
+    })
+    expect(botCreateOfferInitialSetup({ agent: 'claude' }, proposer)).toEqual({ agent: 'claude' })
+    expect(botCreateOfferInitialSetup({ agent: 'claude', launch }, proposer)).toEqual({
+      agent: 'claude',
+      launch
+    })
+    expect(botCreateOfferInitialSetup({}, null)).toBeUndefined()
+    expect(botCreateOfferInitialSetup({}, undefined)).toBeUndefined()
+    expect(botCreateOfferInitialSetup({}, { agent: 'future-agent' })).toBeUndefined()
+    // An unknown explicit --agent must never silently fall back to the proposer's agent.
+    expect(botCreateOfferInitialSetup({ agent: 'future-agent' }, proposer)).toBeUndefined()
   })
 })

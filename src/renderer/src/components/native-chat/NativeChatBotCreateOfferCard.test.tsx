@@ -15,6 +15,11 @@ import {
 } from '../../../../shared/bot-runtime-capabilities'
 import type { Bot } from '../../../../shared/bot-types'
 import {
+  LOCAL_EXECUTION_HOST_ID,
+  type ExecutionHostId
+} from '../../../../shared/execution-host/execution-host'
+import type { BotAgentMenu } from '../bots/use-bot-agent-choices'
+import {
   withBotOfferAnswer,
   type BotOfferAnswer,
   type BotOfferAnswerUpdate
@@ -47,6 +52,7 @@ const catalog = vi.hoisted(() => {
     source: CatalogBot
     localCollision: CatalogBot
     open: ReturnType<typeof vi.fn<(_ref: unknown, _options?: unknown) => Promise<boolean>>>
+    create: ReturnType<typeof vi.fn<(_hostId: unknown, _params: unknown) => Promise<CatalogBot>>>
     refresh: ReturnType<typeof vi.fn<() => Promise<undefined>>>
     updates: BotOfferAnswerUpdate[]
     subscribe: (listener: () => void) => () => void
@@ -61,6 +67,7 @@ const catalog = vi.hoisted(() => {
       agent: 'claude'
     },
     open: vi.fn(async (_ref: unknown, _options?: unknown) => true),
+    create: vi.fn(async (_hostId: unknown, _params: unknown) => state.localCollision),
     refresh: vi.fn(async () => undefined),
     updates: [],
     subscribe: (listener: () => void) => {
@@ -90,6 +97,7 @@ vi.mock('@/lib/bot-catalog', () => ({
   readHostBots: (hostId: string) =>
     hostId === 'runtime:studio' ? [{ ...catalog.localCollision, hostId }] : [],
   refreshBotHost: catalog.refresh,
+  createBot: catalog.create,
   openBotHomeTabById: catalog.open,
   openBotHomeTab: catalog.open,
   updateBot: async (_ref: unknown, updates: { offerAnswer?: BotOfferAnswerUpdate }) => {
@@ -102,6 +110,40 @@ vi.mock('@/lib/bot-catalog', () => ({
     }
     return catalog.source
   }
+}))
+
+function settledBotAgentMenu(hostId: ExecutionHostId): BotAgentMenu {
+  return {
+    choices: ['claude', 'codex', 'antigravity'],
+    defaultAgent: 'antigravity',
+    model: {
+      state: 'settled',
+      rows: [
+        { kind: 'chat', agent: 'claude', executionHostId: hostId },
+        { kind: 'chat', agent: 'codex', executionHostId: hostId },
+        { kind: 'chat', agent: 'antigravity', executionHostId: hostId }
+      ],
+      detection: {
+        detectedIds: ['claude', 'codex', 'antigravity'],
+        isLoading: false,
+        detectionFailed: false,
+        isRefreshing: false,
+        needsServerUpdate: false,
+        refresh: async () => ['claude', 'codex', 'antigravity']
+      },
+      defaultTuiAgent: 'antigravity',
+      pickerContext: {
+        key: `bot:${hostId}`,
+        executionHostId: hostId,
+        workspace: { kind: 'folder', executionHostId: hostId },
+        settings: useAppStore.getState().settings
+      }
+    }
+  }
+}
+
+vi.mock('../bots/use-bot-agent-choices', () => ({
+  useNewBotAgentMenu: (hostId: ExecutionHostId) => settledBotAgentMenu(hostId)
 }))
 
 const localInstallationId = 'a1111111-b111-4111-8111-111111111111'
@@ -232,6 +274,7 @@ afterEach(() => {
   replaceRuntimeEnvironmentRevisions([])
   clearRuntimeCompatibilityCache()
   catalog.open.mockClear()
+  catalog.create.mockClear()
   catalog.updates.length = 0
   catalog.setSource({ hostId: 'local', id: 'source', name: 'Atlas', agent: 'claude' })
 })
@@ -442,4 +485,155 @@ it('shows a teammate only Not now, hides create actions, and records their decli
       params: { botId: 'source', sessionId: 'mate-home', text: 'Dismiss' }
     }
   ])
+})
+
+it('prefills Edit with the proposer agent when a local offer omits --agent and keeps edits across re-renders', async () => {
+  const localOffer: BotCreateOfferRecord = {
+    botId: 'source',
+    offerId: 'offer-local-default-agent',
+    offeredAt: 1,
+    proposal: { name: 'Finch', purpose: 'Tracks weekly releases.' }
+  }
+  card(localOffer)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  const dialog = await screen.findByRole('dialog', { name: 'New bot' })
+  const trigger = dialog.querySelector<HTMLButtonElement>('[data-agent-launch-picker-trigger]')
+  expect(trigger?.textContent).toContain('Claude')
+  expect(trigger?.textContent).not.toContain('Chat default')
+  expect(screen.queryByText(/Atlas asked for/)).toBeNull()
+
+  const nameInput = screen.getByLabelText<HTMLInputElement>('Name')
+  fireEvent.change(nameInput, { target: { value: 'Finch Edited' } })
+  // Unrelated proposer catalog update while Edit is open must not reset in-progress edits.
+  act(() => {
+    catalog.setSource({
+      ...catalog.source,
+      offerAnswers: [{ cardId: 'other-card', dismissed: true }]
+    })
+  })
+  expect(nameInput.value).toBe('Finch Edited')
+  expect(trigger?.textContent).toContain('Claude')
+
+  fireEvent.click(screen.getByRole('button', { name: /^Create/ }))
+  await waitFor(() => expect(catalog.create).toHaveBeenCalledTimes(1))
+  expect(catalog.create).toHaveBeenCalledWith(
+    LOCAL_EXECUTION_HOST_ID,
+    expect.objectContaining({ name: 'Finch Edited', agent: 'claude' })
+  )
+})
+
+it('preserves proposal.launch on a local offer omitting --agent in both direct Create and Edit', async () => {
+  const launch = { model: 'claude-sonnet-4-6', options: { effort: 'high' } }
+  const localLaunchOffer: BotCreateOfferRecord = {
+    botId: 'source',
+    offerId: 'offer-local-launch',
+    offeredAt: 1,
+    proposal: { name: 'Finch', purpose: 'Tracks weekly releases.', launch }
+  }
+  const first = card(localLaunchOffer)
+  fireEvent.click(screen.getByRole('button', { name: 'Create bot' }))
+  await waitFor(() => expect(catalog.create).toHaveBeenCalledTimes(1))
+  expect(catalog.create).toHaveBeenCalledWith(
+    LOCAL_EXECUTION_HOST_ID,
+    expect.objectContaining({ name: 'Finch', agent: 'claude', launch })
+  )
+
+  catalog.create.mockClear()
+  first.unmount()
+  card(localLaunchOffer)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  await screen.findByRole('dialog', { name: 'New bot' })
+  fireEvent.click(screen.getByRole('button', { name: /^Create/ }))
+  await waitFor(() => expect(catalog.create).toHaveBeenCalledTimes(1))
+  expect(catalog.create).toHaveBeenCalledWith(
+    LOCAL_EXECUTION_HOST_ID,
+    expect.objectContaining({ name: 'Finch', agent: 'claude', launch })
+  )
+})
+
+it('respects switching to Chat default or another agent in Edit and keeps the pick across re-renders', async () => {
+  const localOffer: BotCreateOfferRecord = {
+    botId: 'source',
+    offerId: 'offer-local-override',
+    offeredAt: 1,
+    proposal: { name: 'Finch', purpose: 'Tracks weekly releases.' }
+  }
+  const first = card(localOffer)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  let dialog = await screen.findByRole('dialog', { name: 'New bot' })
+  let trigger = dialog.querySelector<HTMLButtonElement>('[data-agent-launch-picker-trigger]')
+  expect(trigger?.textContent).toContain('Claude')
+
+  fireEvent.pointerDown(trigger!, { button: 0, ctrlKey: false })
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Chat default' }))
+  expect(trigger?.textContent).toContain('Chat default')
+  act(() => {
+    catalog.setSource({
+      ...catalog.source,
+      offerAnswers: [{ cardId: 'other-card', dismissed: true }]
+    })
+  })
+  expect(trigger?.textContent).toContain('Chat default')
+
+  fireEvent.click(screen.getByRole('button', { name: /^Create/ }))
+  await waitFor(() => expect(catalog.create).toHaveBeenCalledTimes(1))
+  expect(catalog.create).toHaveBeenCalledWith(
+    LOCAL_EXECUTION_HOST_ID,
+    expect.objectContaining({ agent: 'antigravity' })
+  )
+
+  catalog.create.mockClear()
+  first.unmount()
+  card(localOffer)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  dialog = await screen.findByRole('dialog', { name: 'New bot' })
+  trigger = dialog.querySelector<HTMLButtonElement>('[data-agent-launch-picker-trigger]')
+  fireEvent.pointerDown(trigger!, { button: 0, ctrlKey: false })
+  const codexTab = await screen.findByRole('tab', { name: 'Codex' })
+  fireEvent.click(codexTab)
+  fireEvent.keyDown(codexTab, { key: 'Escape' })
+  expect(trigger?.textContent).toContain('Codex')
+  fireEvent.click(screen.getByRole('button', { name: /^Create/ }))
+  await waitFor(() => expect(catalog.create).toHaveBeenCalledTimes(1))
+  expect(catalog.create).toHaveBeenCalledWith(
+    LOCAL_EXECUTION_HOST_ID,
+    expect.objectContaining({ agent: 'codex' })
+  )
+})
+
+it('preserves explicit --agent with launch and falls back to Chat default when proposer agent is unknown', async () => {
+  const launch = { model: 'gpt-5.6-sol', options: { effort: 'medium' } }
+  const explicitOffer: BotCreateOfferRecord = {
+    botId: 'source',
+    offerId: 'offer-local-explicit',
+    offeredAt: 1,
+    proposal: { name: 'Finch', purpose: 'Tracks weekly releases.', agent: 'codex', launch }
+  }
+  const first = card(explicitOffer)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  let dialog = await screen.findByRole('dialog', { name: 'New bot' })
+  let trigger = dialog.querySelector<HTMLButtonElement>('[data-agent-launch-picker-trigger]')
+  expect(trigger?.textContent).toContain('Codex')
+  expect(screen.getByText('Atlas asked for Codex.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /^Create/ }))
+  await waitFor(() => expect(catalog.create).toHaveBeenCalledTimes(1))
+  expect(catalog.create).toHaveBeenCalledWith(
+    LOCAL_EXECUTION_HOST_ID,
+    expect.objectContaining({ agent: 'codex', launch })
+  )
+
+  catalog.create.mockClear()
+  first.unmount()
+  catalog.setSource({ hostId: 'local', id: 'source', name: 'Atlas', agent: 'future-agent' })
+  card({
+    botId: 'source',
+    offerId: 'offer-unknown-proposer-agent',
+    offeredAt: 1,
+    proposal: { name: 'Finch', purpose: 'Tracks weekly releases.' }
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  dialog = await screen.findByRole('dialog', { name: 'New bot' })
+  trigger = dialog.querySelector<HTMLButtonElement>('[data-agent-launch-picker-trigger]')
+  expect(trigger?.textContent).toContain('Chat default')
 })

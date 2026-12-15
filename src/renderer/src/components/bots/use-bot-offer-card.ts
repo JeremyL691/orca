@@ -8,6 +8,7 @@ import { createBot, openBotHomeTabById } from '@/lib/bot-catalog'
 import type { Bot } from '../../../../shared/bot-types'
 import { botHostHas } from '@/lib/bot-host-status'
 import { BOTS_TEMPLATES_RUNTIME_CAPABILITY } from '../../../../shared/bot-runtime-capabilities'
+import { botCreateOfferInitialSetup } from '../../../../shared/bots/bot-create-offer-view'
 import {
   botCreateOfferState,
   proposalCreateParams,
@@ -216,7 +217,17 @@ export function useBotOfferCard({
   const agentHostId = explicit ? destination?.hostId : proposer.hostId
   const agent = offer.proposal.agent ?? (explicit ? proposer.agent : undefined)
   const createTarget = explicit ? destination : undefined
-  const createAgent = offer.proposal.agent ?? proposer.agent
+  const { agent: proposedAgent, launch: proposedLaunch } = offer.proposal
+  const proposerAgent = proposer.agent
+  const initialSetup = useMemo(
+    () =>
+      botCreateOfferInitialSetup(
+        { agent: proposedAgent, launch: proposedLaunch },
+        { agent: proposerAgent }
+      ),
+    [proposedAgent, proposedLaunch, proposerAgent]
+  )
+  const createAgent = initialSetup?.agent ?? proposer.agent
   const templateHost = createTarget?.hostId ?? proposer.hostId
   const options = { templatePackages: botHostHas(templateHost, BOTS_TEMPLATES_RUNTIME_CAPABILITY) }
   const toastError = (error: unknown) => toast.error(botErrorMessage(error))
@@ -241,6 +252,7 @@ export function useBotOfferCard({
     canOpen: !teammate && Boolean(createdRef && (!remote || !routeBlocked)),
     worktrees: remote ? undefined : offer.proposal.worktrees,
     agent,
+    initialSetup,
     checkHostId: agentHostId ?? proposer.hostId,
     asked:
       !teammate && agentHostId && !pending && !blockedHint && /^(open|nameTaken)$/.test(state.kind)
@@ -251,7 +263,11 @@ export function useBotOfferCard({
         setEditing(true)
       }
     },
-    accept: () => submit(createTarget, proposalCreateParams(offer.proposal, createAgent, options)),
+    accept: () =>
+      submit(createTarget, {
+        ...proposalCreateParams(offer.proposal, createAgent, options),
+        ...(initialSetup?.launch ? { launch: initialSetup.launch } : {})
+      }),
     createBlocked:
       teammate || Boolean(explicit && (!destination || blockedHint || remote !== null)),
     checkCreation:
